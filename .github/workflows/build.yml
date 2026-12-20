@@ -1,0 +1,84 @@
+
+name: Pajetan TV - Auto Unpack and Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  unpack-and-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find uploaded ZIP
+        id: zip
+        shell: bash
+        run: |
+          ZIP_FILE="$(find . -maxdepth 1 -type f -iname 'PajetanTV*.zip' -print -quit)"
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Nie znaleziono ZIP PajetanTV."
+            ls -la
+            exit 1
+          fi
+          echo "zip_file=$ZIP_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Unpack ZIP
+        run: |
+          mkdir -p _unpacked
+          unzip -q "${{ steps.zip.outputs.zip_file }}" -d _unpacked
+
+      - name: Locate Android project
+        id: project
+        shell: bash
+        run: |
+          SETTINGS_FILE="$(find _unpacked -type f -name settings.gradle.kts -print -quit)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "Nie znaleziono projektu Android."
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        run: gradle --no-daemon clean assembleDebug
+
+      - name: Verify APK
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        run: test -s app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PajetanTV-debug
+          path: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
