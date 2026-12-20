@@ -19,65 +19,42 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find uploaded ZIP
+      - name: Find uploaded Pajetan TV ZIP
         id: zip
         shell: bash
         run: |
-          ZIP_FILE="$(find . -maxdepth 1 -type f -iname 'PajetanTV*.zip' -print -quit)"
+          ZIP_FILE="$(find . -maxdepth 1 -type f -iname 'PAJETAN_TV_*.zip' -print -quit)"
           if [ -z "$ZIP_FILE" ]; then
-            echo "Nie znaleziono ZIP PajetanTV."
+            ZIP_FILE="$(find . -maxdepth 1 -type f -iname 'PajetanTV*.zip' -print -quit)"
+          fi
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Nie znaleziono pliku ZIP."
+            echo "Pliki w repozytorium:"
             ls -la
             exit 1
           fi
+          echo "Znaleziono: $ZIP_FILE"
           echo "zip_file=$ZIP_FILE" >> "$GITHUB_OUTPUT"
 
-      - name: Unpack ZIP
+      - name: Unpack project ZIP
         run: |
           mkdir -p _unpacked
           unzip -q "${{ steps.zip.outputs.zip_file }}" -d _unpacked
+          echo "Zawartosc po rozpakowaniu:"
+          find _unpacked -maxdepth 4 -type f | head -100
 
       - name: Locate Android project
         id: project
         shell: bash
         run: |
-          SETTINGS_FILE="$(find _unpacked -type f -name settings.gradle.kts -print -quit)"
+          SETTINGS_FILE="$(find _unpacked -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print -quit)"
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "Nie znaleziono projektu Android."
+            echo "Nie znaleziono pliku settings.gradle."
             exit 1
           fi
           PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
-      - name: Fix Java and Kotlin JVM target
-        working-directory: ${{ steps.project.outputs.project_dir }}
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          p = Path("app/build.gradle.kts")
-          s = p.read_text()
-
-          marker = "dependencies {"
-          fix = """
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          """
-
-          if "sourceCompatibility = JavaVersion.VERSION_17" not in s:
-              pos = s.rfind("}", 0, s.index(marker))
-              if pos < 0:
-                  raise SystemExit("Nie znaleziono końca bloku android")
-              s = s[:pos] + fix + s[pos:]
-
-          p.write_text(s)
-          print("Ustawiono Java i Kotlin JVM 17")
-          PY
+          echo "Projekt Android: $PROJECT_DIR"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -86,33 +63,37 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
+        uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK 35
+      - name: Install Android SDK packages
         run: |
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses
 
-      - name: Set up Gradle
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
+      - name: Build debug APK
         working-directory: ${{ steps.project.outputs.project_dir }}
         run: gradle --no-daemon clean assembleDebug
 
       - name: Verify APK
         working-directory: ${{ steps.project.outputs.project_dir }}
         run: |
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          APK="$(find . -type f -path '*/build/outputs/apk/debug/*.apk' -print -quit)"
+          if [ -z "$APK" ]; then
+            echo "Nie znaleziono APK."
+            exit 1
+          fi
+          echo "APK: $APK"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: PajetanTV-debug
-          path: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.project.outputs.project_dir }}/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
